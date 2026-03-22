@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>별 잡기 게임</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #0a0a2e;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Arial', sans-serif;
+      color: white;
+      touch-action: none;
+      user-select: none;
+    }
+    h1 { margin: 0 0 6px; font-size: clamp(18px, 5vw, 28px); color: #FFD700; text-shadow: 0 0 10px #FFD700; }
+    #info { font-size: clamp(11px, 3vw, 14px); margin-bottom: 6px; color: #aaa; text-align: center; padding: 0 10px; }
+    canvas {
+      border: 3px solid #FFD700;
+      border-radius: 10px;
+      box-shadow: 0 0 20px #FFD70088;
+      max-width: 100%;
+      touch-action: none;
+    }
+    #scoreboard {
+      margin-top: 8px;
+      font-size: clamp(13px, 4vw, 20px);
+      display: flex;
+      gap: clamp(15px, 5vw, 40px);
+    }
+    /* 모바일 방향키 버튼 */
+    #mobileControls {
+      display: none;
+      margin-top: 14px;
+      gap: 20px;
+    }
+    .btn-move {
+      width: 80px;
+      height: 80px;
+      font-size: 36px;
+      background: rgba(255, 215, 0, 0.2);
+      border: 3px solid #FFD700;
+      border-radius: 15px;
+      color: #FFD700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-tap-highlight-color: transparent;
+      transition: background 0.1s;
+    }
+    .btn-move:active { background: rgba(255, 215, 0, 0.5); }
+    @media (max-width: 600px), (pointer: coarse) {
+      #mobileControls { display: flex; }
+    }
+    #overlay {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0,0,0,0.80);
+      border-radius: 15px;
+      padding: 24px 40px;
+      text-align: center;
+      z-index: 10;
+    }
+    #overlay h2 { font-size: clamp(22px, 6vw, 32px); color: #FFD700; margin-bottom: 10px; }
+    #overlay p { font-size: clamp(13px, 4vw, 18px); color: #fff; margin-bottom: 20px; line-height: 1.6; }
+    #overlay button {
+      padding: 12px 30px;
+      font-size: clamp(16px, 5vw, 20px);
+      background: #FFD700;
+      color: #000;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    #overlay button:active { background: #FFA500; }
+  </style>
+</head>
+<body>
+  <h1>⭐ 별 잡기 게임 ⭐</h1>
+  <div id="info">← → 키, 마우스, 또는 아래 버튼으로 바구니를 움직이세요!<br>⭐ 별은 잡고 💣 폭탄은 피하세요!</div>
+  <canvas id="gameCanvas"></canvas>
+  <div id="scoreboard">
+    <span>⭐ 점수: <span id="score">0</span></span>
+    <span>❤️ 목숨: <span id="lives">3</span></span>
+    <span>🏆 최고: <span id="best">0</span></span>
+  </div>
+  <div id="mobileControls">
+    <button class="btn-move" id="btnLeft">◀</button>
+    <button class="btn-move" id="btnRight">▶</button>
+  </div>
+  <div id="overlay">
+    <h2>⭐ 별 잡기 게임 ⭐</h2>
+    <p>← → 키, 마우스, 터치로<br>바구니를 움직이세요!<br>⭐ 별은 잡고 💣 폭탄은 피하세요!</p>
+    <button id="startBtn">게임 시작!</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const overlay = document.getElementById('overlay');
+    const startBtn = document.getElementById('startBtn');
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const bestEl = document.getElementById('best');
+
+    // 캔버스 크기를 화면에 맞게 설정
+    function resizeCanvas() {
+      const maxW = Math.min(window.innerWidth - 16, 480);
+      const ratio = 500 / 480;
+      canvas.width = maxW;
+      canvas.height = Math.round(maxW * ratio);
+      basket.x = canvas.width / 2;
+      basket.y = canvas.height - 50;
+      basket.width = Math.round(canvas.width * (80/480));
+    }
+
+    let score = 0, lives = 3, best = 0, gameRunning = false;
+    let items = [], frameCount = 0, speed = 2;
+    let basket = { x: 240, y: 450, width: 80, height: 30 };
+    let keys = {};
+    let mouseX = 240;
+    // 모바일 버튼 상태
+    let mobileLeft = false, mobileRight = false;
+    // 터치로 바구니 직접 이동
+    let touchActive = false, touchTargetX = null;
+
+    resizeCanvas();
+    window.addEventListener('resize', () => { resizeCanvas(); mouseX = canvas.width / 2; });
+
+    function randomItem() {
+      const isBomb = Math.random() < 0.25;
+      return {
+        x: Math.random() * (canvas.width - 30) + 15,
+        y: -20,
+        radius: isBomb ? Math.round(canvas.width * 18/480) : Math.round(canvas.width * 14/480),
+        speed: speed + Math.random() * 1.5,
+        isBomb,
+        angle: 0
+      };
+    }
+
+    function drawBasket() {
+      const bx = basket.x, by = basket.y, bw = basket.width, bh = basket.height;
+      ctx.fillStyle = '#8B4513';
+      ctx.beginPath();
+      ctx.moveTo(bx - bw/2, by);
+      ctx.lineTo(bx - bw/2 + 10, by + bh);
+      ctx.lineTo(bx + bw/2 - 10, by + bh);
+      ctx.lineTo(bx + bw/2, by);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#D2691E';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(bx, by - 5, bw/2 - 5, Math.PI, 0);
+      ctx.strokeStyle = '#D2691E';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+
+    function drawStar(x, y, r, angle) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.fillStyle = '#FFD700';
+      ctx.shadowColor = '#FFD700';
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      for (let i = 0; i < 5; i++) {
+        const a = (i * 4 * Math.PI / 5) - Math.PI / 2;
+        const b = (i * 4 * Math.PI / 5 + 2 * Math.PI / 5) - Math.PI / 2;
+        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        ctx.lineTo(Math.cos(b) * (r * 0.4), Math.sin(b) * (r * 0.4));
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.restore();
+    }
+
+    function drawBomb(x, y, r) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = '#222';
+      ctx.shadowColor = '#ff4400';
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#888';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.quadraticCurveTo(r * 0.5, -r * 1.5, r * 0.3, -r * 1.8);
+      ctx.stroke();
+      ctx.fillStyle = '#FF6600';
+      ctx.beginPath();
+      ctx.arc(r * 0.3, -r * 1.9, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFD700';
+      ctx.beginPath();
+      ctx.arc(r * 0.3, -r * 1.9, 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = `${r}px Arial`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('💣', 0, 2);
+      ctx.restore();
+    }
+
+    function drawBg() {
+      ctx.fillStyle = '#0a0a2e';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      for (let i = 0; i < 40; i++) {
+        const sx = ((i * 137 + frameCount * 0.2) % canvas.width);
+        const sy = ((i * 97) % (canvas.height - 60));
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function checkCollision(item) {
+      const bx = basket.x, by = basket.y, bw = basket.width / 2;
+      return (
+        item.y + item.radius > by &&
+        item.y - item.radius < by + basket.height &&
+        item.x > bx - bw &&
+        item.x < bx + bw
+      );
+    }
+
+    function gameLoop() {
+      if (!gameRunning) return;
+      frameCount++;
+      drawBg();
+
+      // 키보드 / 모바일 버튼
+      const moveSpeed = canvas.width * 6 / 480;
+      if (keys['ArrowLeft'] || keys['a'] || mobileLeft) basket.x -= moveSpeed;
+      if (keys['ArrowRight'] || keys['d'] || mobileRight) basket.x += moveSpeed;
+
+      // 마우스/터치 추적
+      if (touchActive && touchTargetX !== null) {
+        basket.x += (touchTargetX - basket.x) * 0.2;
+      } else if (!mobileLeft && !mobileRight) {
+        basket.x += (mouseX - basket.x) * 0.12;
+      }
+      basket.x = Math.max(basket.width/2, Math.min(canvas.width - basket.width/2, basket.x));
+
+      if (frameCount % 60 === 0) items.push(randomItem());
+      if (frameCount % 1800 === 0) speed = Math.min(speed + 0.5, 6);
+
+      items = items.filter(item => {
+        item.y += item.speed;
+        item.angle += 0.05;
+
+        if (checkCollision(item)) {
+          if (item.isBomb) {
+            lives--;
+            livesEl.textContent = lives;
+            if (lives <= 0) endGame();
+          } else {
+            score++;
+            scoreEl.textContent = score;
+          }
+          return false;
+        }
+        if (item.y > canvas.height + 30) return false;
+
+        if (item.isBomb) drawBomb(item.x, item.y, item.radius);
+        else drawStar(item.x, item.y, item.radius, item.angle);
+        return true;
+      });
+
+      drawBasket();
+      requestAnimationFrame(gameLoop);
+    }
+
+    function startGame() {
+      score = 0; lives = 3; items = []; frameCount = 0; speed = 2;
+      scoreEl.textContent = 0;
+      livesEl.textContent = 3;
+      overlay.style.display = 'none';
+      gameRunning = true;
+      gameLoop();
+    }
+
+    function endGame() {
+      gameRunning = false;
+      if (score > best) { best = score; bestEl.textContent = best; }
+      overlay.style.display = 'flex';
+      overlay.innerHTML = `
+        <h2>${score >= 10 ? '🎉 대단해요!' : '😢 게임 오버'}</h2>
+        <p>점수: <b style="color:#FFD700;font-size:26px">${score}</b>점<br>최고 점수: ${best}점</p>
+        <button id="startBtn">다시 하기!</button>
+      `;
+      document.getElementById('startBtn').addEventListener('click', startGame);
+    }
+
+    // 키보드
+    document.addEventListener('keydown', e => { keys[e.key] = true; e.preventDefault && ['ArrowLeft','ArrowRight'].includes(e.key) && e.preventDefault(); });
+    document.addEventListener('keyup', e => keys[e.key] = false);
+
+    // 마우스
+    canvas.addEventListener('mousemove', e => {
+      const rect = canvas.getBoundingClientRect();
+      mouseX = (e.clientX - rect.left) * (canvas.width / rect.width);
+      touchActive = false;
+    });
+
+    // 터치 (캔버스 스와이프로 바구니 직접 조작)
+    canvas.addEventListener('touchstart', e => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      touchTargetX = (e.touches[0].clientX - rect.left) * (canvas.width / rect.width);
+      touchActive = true;
+    }, { passive: false });
+    canvas.addEventListener('touchmove', e => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      touchTargetX = (e.touches[0].clientX - rect.left) * (canvas.width / rect.width);
+      touchActive = true;
+    }, { passive: false });
+    canvas.addEventListener('touchend', e => {
+      e.preventDefault();
+      touchActive = false;
+    }, { passive: false });
+
+    // 모바일 버튼
+    const btnLeft = document.getElementById('btnLeft');
+    const btnRight = document.getElementById('btnRight');
+    ['touchstart','mousedown'].forEach(ev => {
+      btnLeft.addEventListener(ev, e => { e.preventDefault(); mobileLeft = true; });
+      btnRight.addEventListener(ev, e => { e.preventDefault(); mobileRight = true; });
+    });
+    ['touchend','touchcancel','mouseup','mouseleave'].forEach(ev => {
+      btnLeft.addEventListener(ev, e => { e.preventDefault(); mobileLeft = false; });
+      btnRight.addEventListener(ev, e => { e.preventDefault(); mobileRight = false; });
+    });
+
+    startBtn.addEventListener('click', startGame);
+  </script>
+</body>
+</html>
